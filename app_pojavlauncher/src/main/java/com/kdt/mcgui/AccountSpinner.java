@@ -49,6 +49,7 @@ import net.kdt.pojavlaunch.AccountManagerActivity;
 
 public class AccountSpinner extends AppCompatSpinner implements LoginListener, AdapterView.OnItemSelectedListener, ValueAnimator.AnimatorUpdateListener {
     private Adapter mAdapter;
+    private static boolean sElyByRefreshTestTriggered = false;
     /* Login progress bar stuff */
     private int mMaxSteps = 5;
     private final ValueAnimator mLoginStepAnimator = ValueAnimator.ofFloat(mMaxSteps);
@@ -174,7 +175,9 @@ public class AccountSpinner extends AppCompatSpinner implements LoginListener, A
             Account refreshAccount = account.reload();
             if(refreshAccount == null) return;
             AuthType authType = refreshAccount.authType;
-            if(authType.requiresLogin() && System.currentTimeMillis() > refreshAccount.expiresAt) {
+            boolean forceElyByTest = authType == AuthType.ELY_BY && !sElyByRefreshTestTriggered;
+            if(authType.requiresLogin() && (System.currentTimeMillis() > refreshAccount.expiresAt || forceElyByTest)) {
+                if(authType == AuthType.ELY_BY) sElyByRefreshTestTriggered = true;
                 authType.createAuth().refreshAccount(this, refreshAccount);
             }
         });
