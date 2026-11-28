@@ -20,6 +20,9 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import org.json.JSONObject;
 
 public class ElyByBackgroundLogin implements BackgroundLogin {
 
@@ -139,15 +142,108 @@ public class ElyByBackgroundLogin implements BackgroundLogin {
 
     @Override
     public void refreshAccount(@NonNull LoginListener listener, Account account) {
-        Tools.runOnUiThread(() ->
-                listener.onLoginError(new IOException(
-                        "Ely.by token refresh through Cloudflare has not been configured yet. Please log in again.")));
+        sExecutorService.execute(() -> {
+            try {
+                listener.setMaxLoginProgress(2);
+                notifyProgress(listener, 1);
+
+                RefreshResponse response = refreshElyByToken(account.refreshToken);
+
+                if (response == null ||
+                        response.tokens == null ||
+                        response.tokens.accessToken == null ||
+                        response.account == null ||
+                        response.account.uuid == null ||
+                        response.account.username == null) {
+                    throw new IOException("Incomplete refresh response from Cloudflare");
+                }
+
+                mOAuthData = response.tokens;
+                mAccountInfo = response.account;
+                mExpiresAt = System.currentTimeMillis() +
+                        mOAuthData.expiresIn * 1000L;
+
+                notifyProgress(listener, 2);
+
+                String savedRefreshToken = account.refreshToken;
+
+                fillAccount(account);
+                account.refreshToken = savedRefreshToken;
+                account.save();
+
+                Tools.runOnUiThread(() ->
+                        listener.onLoginDone(account));
+
+            } catch (Exception e) {
+                Log.e("ElyByLogin", "Ely.by token refresh failed", e);
+                Tools.runOnUiThread(() ->
+                        listener.onLoginError(e));
+            } finally {
+                ProgressLayout.clearProgress(ProgressLayout.AUTHENTICATE);
+            }
+        });
+    }
+
+
+    private RefreshResponse refreshElyByToken(String refreshToken)
+            throws IOException {
+
+        HttpURLConnection connection = null;
+
+        try {
+            URL url = new URL(
+                    "https://autumn-glitter-a6c6.kysnow978.workers.dev/oauth/refresh"
+            );
+
+            connection = (HttpURLConnection) url.openConnection();
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(15000);
+            connection.setDoOutput(true);
+            connection.setUseCaches(false);
+
+            connection.setRequestProperty(
+                    "Content-Type", "application/json; charset=utf-8");
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("Cache-Control", "no-store");
+
+            JSONObject body = new JSONObject();
+            body.put("refresh_token", refreshToken);
+
+            byte[] data = body.toString().getBytes(StandardCharsets.UTF_8);
+
+            try (OutputStream output = connection.getOutputStream()) {
+                output.write(data);
+            }
+
+            int status = connection.getResponseCode();
+
+            if (status < 200 || status >= 300) {
+                throw new IOException(
+                        "Cloudflare refresh failed (HTTP " + status + ")");
+            }
+
+            try (InputStreamReader reader = new InputStreamReader(
+                    connection.getInputStream(), StandardCharsets.UTF_8)) {
+                return Tools.GLOBAL_GSON.fromJson(reader, RefreshResponse.class);
+            }
+
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
     }
 
     private void notifyProgress(LoginListener listener, int step) {
         Tools.runOnUiThread(() -> listener.onLoginProgress(step));
         ProgressLayout.setProgress(
                 ProgressLayout.AUTHENTICATE, step * 50);
+    }
+
+    private static class RefreshResponse {
+        OAuthTokenResponse tokens;
+        ElyAccountInfo account;
     }
 
     private static class RedeemResponse {
