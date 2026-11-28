@@ -11,8 +11,8 @@ import com.kdt.mcgui.ProgressLayout;
 import net.kdt.pojavlaunch.Tools;
 import net.kdt.pojavlaunch.authenticator.AuthType;
 import net.kdt.pojavlaunch.authenticator.BackgroundLogin;
-import net.kdt.pojavlaunch.authenticator.accounts.Accounts;
 import net.kdt.pojavlaunch.authenticator.accounts.Account;
+import net.kdt.pojavlaunch.authenticator.accounts.Accounts;
 import net.kdt.pojavlaunch.authenticator.listener.LoginListener;
 import net.kdt.pojavlaunch.authenticator.model.OAuthTokenResponse;
 
@@ -20,13 +20,13 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.util.concurrent.Callable;
 
 public class ElyByBackgroundLogin implements BackgroundLogin {
+
     public static final BackgroundLogin.Creator CREATOR = ElyByBackgroundLogin::new;
 
-    private static final String authTokenUrl = "https://account.ely.by/api/oauth2/v1/token";
-    private static final String accountInfoUrl = "https://account.ely.by/api/account/v1/info";
+    private static final String REDEEM_URL =
+            "https://autumn-glitter-a6c6.kysnow978.workers.dev/oauth/redeem?ticket=";
 
     private OAuthTokenResponse mOAuthData;
     private ElyAccountInfo mAccountInfo;
@@ -35,95 +35,128 @@ public class ElyByBackgroundLogin implements BackgroundLogin {
     private ElyByBackgroundLogin() {}
 
     private void acquireAccountDetails(
-            @NonNull LoginListener loginListener, Callable<Void> continuation,
-            String code, boolean isRefresh
+            @NonNull LoginListener listener,
+            String ticket,
+            boolean isRefresh,
+            Account existingAccount
     ) {
         ProgressLayout.setProgress(ProgressLayout.AUTHENTICATE, 0);
+
         sExecutorService.execute(() -> {
-            loginListener.setMaxLoginProgress(2);
+            listener.setMaxLoginProgress(2);
+
             try {
-                notifyProgress(loginListener, 1);
-                acquireTokens(isRefresh, code);
-                notifyProgress(loginListener, 2);
-                mAccountInfo = acquireAccountData(mOAuthData.accessToken);
-                continuation.call();
-            }catch (Exception e){
-                Log.e("MicroAuth", "Exception thrown during authentication", e);
-                Tools.runOnUiThread(()->loginListener.onLoginError(e));
+                notifyProgress(listener, 1);
+
+                RedeemResponse response = redeemTicket(ticket);
+
+                if (response == null || response.tokens == null ||
+                        response.account == null ||
+                        response.tokens.accessToken == null ||
+                        response.tokens.refreshToken == null ||
+                        response.account.uuid == null ||
+                        response.account.username == null) {
+                    throw new IOException("Cloudflare returned incomplete account data");
+                }
+
+                mOAuthData = response.tokens;
+                mAccountInfo = response.account;
+                mExpiresAt = System.currentTimeMillis() +
+                        mOAuthData.expiresIn * 1000L;
+
+                notifyProgress(listener, 2);
+
+                if (isRefresh) {
+                    fillAccount(existingAccount);
+                    existingAccount.save();
+
+                    Tools.runOnUiThread(() ->
+                            listener.onLoginDone(existingAccount));
+                } else {
+                    Account account = Accounts.create(this::fillAccount);
+
+                    Tools.runOnUiThread(() ->
+                            listener.onLoginDone(account));
+                }
+
+            } catch (Exception e) {
+                Log.e("ElyByLogin", "Ely.by authentication failed", e);
+                Tools.runOnUiThread(() -> listener.onLoginError(e));
+            } finally {
+                ProgressLayout.clearProgress(ProgressLayout.AUTHENTICATE);
             }
-            ProgressLayout.clearProgress(ProgressLayout.AUTHENTICATE);
         });
     }
 
-    private void fillAccount(Account acc) {
-        acc.expiresAt = mExpiresAt;
-        acc.authType = AuthType.ELY_BY;
-        acc.accessToken = mOAuthData.accessToken;
-        acc.refreshToken = mOAuthData.refreshToken;
-        acc.username = mAccountInfo.username;
-        acc.profileId = mAccountInfo.uuid;
-        acc.xuid = null;
-        acc.updateSkinFace();
-    }
+    private RedeemResponse redeemTicket(String ticket) throws IOException {
+        HttpURLConnection connection = null;
 
-    @Override
-    public void createAccount(@NonNull LoginListener loginListener, String code) {
-        acquireAccountDetails(loginListener, ()->{
-            Account account = Accounts.create(this::fillAccount);
-            Tools.runOnUiThread(() -> loginListener.onLoginDone(account));
-            return null;
-        }, code, false);
-    }
+        try {
+            URL url = new URL(REDEEM_URL + ticket);
+            connection = (HttpURLConnection) url.openConnection();
 
-    @Override
-    public void refreshAccount(@NonNull LoginListener loginListener, Account account) {
-        acquireAccountDetails(loginListener, ()->{
-            fillAccount(account);
-            account.save();
-            Tools.runOnUiThread(() -> loginListener.onLoginDone(account));
-            return null;
-        }, account.refreshToken, true);
-    }
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(15000);
+            connection.setUseCaches(false);
+            connection.setRequestProperty("Cache-Control", "no-store");
+            connection.setRequestProperty("Accept", "application/json");
 
-    private void acquireTokens(boolean isRefresh, String code) throws IOException {
-        URL url = new URL(authTokenUrl);
-        Log.i("MicrosoftLogin", "isRefresh=" + isRefresh + ", authCode= "+code);
+            int status = connection.getResponseCode();
 
-        String formData = CommonLoginUtils.convertToFormData(
-                "client_id", "mojolauncher2",
-                "client_secret", "o14Zb2Zzj0_k6o4kN0t1mIEhoQxeayn8hYi5VSX2q3NXrdQm5T2Q6wqsCfpv1vhu",
-                "redirect_uri", "internalredirect://complete",
-                isRefresh ? "refresh_token" : "code", code,
-                "grant_type", isRefresh ? "refresh_token" : "authorization_code"
-        );
-        mOAuthData = CommonLoginUtils.exchangeAuthCode(url, formData);
-        mExpiresAt = mOAuthData.expiresIn*1000 + System.currentTimeMillis();
-    }
-
-    private ElyAccountInfo acquireAccountData(String accessToken) throws IOException {
-        URL url = new URL(accountInfoUrl);
-        HttpURLConnection conn = (HttpURLConnection)url.openConnection();
-        conn.setRequestProperty("Authorization", "Bearer " + accessToken);
-        conn.setUseCaches(false);
-        conn.connect();
-        if(conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
-            try (InputStreamReader reader = new InputStreamReader(conn.getInputStream())) {
-                return Tools.GLOBAL_GSON.fromJson(reader, ElyAccountInfo.class);
-            } finally {
-                conn.disconnect();
+            if (status < 200 || status >= 300) {
+                throw new IOException(
+                        "Cloudflare ticket redemption failed (HTTP " + status + ")");
             }
-        }else{
-            throw CommonLoginUtils.getResponseThrowable(conn);
+
+            try (InputStreamReader reader =
+                         new InputStreamReader(connection.getInputStream())) {
+                return Tools.GLOBAL_GSON.fromJson(reader, RedeemResponse.class);
+            }
+
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
         }
     }
 
-    private void notifyProgress(LoginListener listener, int step){
+    private void fillAccount(Account account) {
+        account.expiresAt = mExpiresAt;
+        account.authType = AuthType.ELY_BY;
+        account.accessToken = mOAuthData.accessToken;
+        account.refreshToken = mOAuthData.refreshToken;
+        account.username = mAccountInfo.username;
+        account.profileId = mAccountInfo.uuid;
+        account.xuid = null;
+        account.updateSkinFace();
+    }
+
+    @Override
+    public void createAccount(@NonNull LoginListener listener, String ticket) {
+        acquireAccountDetails(listener, ticket, false, null);
+    }
+
+    @Override
+    public void refreshAccount(@NonNull LoginListener listener, Account account) {
+        Tools.runOnUiThread(() ->
+                listener.onLoginError(new IOException(
+                        "Ely.by token refresh through Cloudflare has not been configured yet. Please log in again.")));
+    }
+
+    private void notifyProgress(LoginListener listener, int step) {
         Tools.runOnUiThread(() -> listener.onLoginProgress(step));
-        ProgressLayout.setProgress(ProgressLayout.AUTHENTICATE, step*50);
+        ProgressLayout.setProgress(
+                ProgressLayout.AUTHENTICATE, step * 50);
+    }
+
+    private static class RedeemResponse {
+        OAuthTokenResponse tokens;
+        ElyAccountInfo account;
     }
 
     private static class ElyAccountInfo {
-        public String uuid;
-        public String username;
+        String uuid;
+        String username;
     }
 }
