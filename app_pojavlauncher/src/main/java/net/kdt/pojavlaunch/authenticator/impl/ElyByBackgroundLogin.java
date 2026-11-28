@@ -208,7 +208,12 @@ public class ElyByBackgroundLogin implements BackgroundLogin {
             connection.setRequestProperty("Cache-Control", "no-store");
 
             JSONObject body = new JSONObject();
-            body.put("refresh_token", refreshToken);
+
+            try {
+                body.put("refresh_token", refreshToken);
+            } catch (org.json.JSONException e) {
+                throw new IOException("Could not create refresh request", e);
+            }
 
             byte[] data = body.toString().getBytes(StandardCharsets.UTF_8);
 
