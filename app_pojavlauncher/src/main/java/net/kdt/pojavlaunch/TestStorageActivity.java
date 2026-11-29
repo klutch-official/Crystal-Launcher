@@ -97,7 +97,12 @@ public class TestStorageActivity extends Activity {
         AsyncAssetManager.unpackComponents(this);
         AsyncAssetManager.unpackSingleFiles(this);
 
-        Intent intent =  new Intent(this, LauncherActivity.class);
+        Intent intent = new Intent(this, LauncherActivity.class);
+        String loginChoice = getIntent().getStringExtra(
+                CrystalWelcomeActivity.EXTRA_LOGIN_CHOICE);
+        if (loginChoice != null) {
+            intent.putExtra(CrystalWelcomeActivity.EXTRA_LOGIN_CHOICE, loginChoice);
+        }
         startActivity(intent);
         finish();
     }

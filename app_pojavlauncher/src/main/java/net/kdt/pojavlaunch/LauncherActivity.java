@@ -29,6 +29,8 @@ import net.kdt.pojavlaunch.extra.ExtraConstants;
 import net.kdt.pojavlaunch.extra.ExtraCore;
 import net.kdt.pojavlaunch.extra.ExtraListener;
 import net.kdt.pojavlaunch.fragments.MainMenuFragment;
+import net.kdt.pojavlaunch.fragments.LocalLoginFragment;
+import net.kdt.pojavlaunch.fragments.ElyByLoginFragment;
 import net.kdt.pojavlaunch.fragments.MicrosoftLoginFragment;
 import net.kdt.pojavlaunch.fragments.SelectAuthFragment;
 import net.kdt.pojavlaunch.instances.Instance;
@@ -166,13 +168,6 @@ public class LauncherActivity extends BaseActivity {
         com.discord.socialsdk.DiscordSocialSdkInit.setEngineActivity(this);
 DiscordPresence.initialize();
 	setContentView(R.layout.activity_pojav_launcher);
-if (OPEN_LOGIN_AFTER_START) {
-    OPEN_LOGIN_AFTER_START = false;
-
-    getWindow().getDecorView().post(() -> {
-        ExtraCore.setValue(ExtraConstants.SELECT_AUTH_METHOD, true);
-    });
-}
 
         try {
             Os.setenv("TMPDIR", Tools.DIR_CACHE.getAbsolutePath(), true);
@@ -202,6 +197,25 @@ if (OPEN_LOGIN_AFTER_START) {
         ExtraCore.addExtraListener(ExtraConstants.SELECT_AUTH_METHOD, mSelectAuthMethod);
 
         ExtraCore.addExtraListener(ExtraConstants.LAUNCH_GAME, mLaunchGameListener);
+
+        String welcomeLoginChoice = getIntent().getStringExtra(
+                CrystalWelcomeActivity.EXTRA_LOGIN_CHOICE);
+
+        getWindow().getDecorView().post(() -> {
+            if (welcomeLoginChoice != null) {
+                if (CrystalWelcomeActivity.LOGIN_LOCAL.equals(welcomeLoginChoice)) {
+                    Tools.swapFragment(this, LocalLoginFragment.class,
+                            LocalLoginFragment.TAG, null);
+                } else if (CrystalWelcomeActivity.LOGIN_ELYBY.equals(welcomeLoginChoice)) {
+                    Tools.swapFragment(this, ElyByLoginFragment.class,
+                            ElyByLoginFragment.TAG, null);
+                }
+                getIntent().removeExtra(CrystalWelcomeActivity.EXTRA_LOGIN_CHOICE);
+            } else if (OPEN_LOGIN_AFTER_START) {
+                OPEN_LOGIN_AFTER_START = false;
+                ExtraCore.setValue(ExtraConstants.SELECT_AUTH_METHOD, true);
+            }
+        });
 
         new AsyncVersionList().getVersionList(versions -> ExtraCore.setValue(ExtraConstants.RELEASE_TABLE, versions));
 
