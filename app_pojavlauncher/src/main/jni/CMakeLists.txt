@@ -3,6 +3,13 @@ cmake_minimum_required(VERSION 3.22.1)
 
 project("MojoLauncher")
 
+add_library(crystal_core STATIC
+        ../../../../shared/CrystalCore/CrystalCore.c
+)
+target_include_directories(crystal_core PUBLIC
+        ../../../../shared/CrystalCore
+)
+
 find_package(discord_partner_sdk REQUIRED CONFIG)
 
 add_library(pojavexec SHARED
@@ -22,12 +29,14 @@ add_library(pojavexec SHARED
         minibridge.c
         vulkan_loader.c
 	discord/discord_presence.c
+        crystal_core_jni.c
 )
 
 target_include_directories(pojavexec PRIVATE .)
 target_link_libraries(pojavexec PRIVATE
     log
     discord_partner_sdk::discord_partner_sdk
+    crystal_core
 )
 
 if(CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
