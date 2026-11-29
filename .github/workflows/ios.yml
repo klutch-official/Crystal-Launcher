@@ -42,5 +42,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: crystal-launcher-ios-simulator
-          path: build/ios/Build/Products/Debug-iphonesimulator/CrystalLauncher.app
+          path: build/ios/Build/Products/Debug-iphonesimulator/Crystal Launcher.app
           if-no-files-found: error
